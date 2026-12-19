@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 index/
+.env
+*.jsonl
+!examples/*.json
+!data/**/*.json
+*predictions*.jsonl

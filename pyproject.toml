@@ -1,0 +1,17 @@
+[project]
+name = "fipl-winter-assessment26-27"
+version = "0.1.0"
+description = "Lightweight, secure hybrid RAG ERP support-ticket assistant"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10,<3",
+    "rank-bm25>=0.2.2",
+    "sentence-transformers>=3.3,<4",
+    "numpy>=1.26,<3",
+    "python-dotenv>=1.0,<2",
+    "pytest>=8,<9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

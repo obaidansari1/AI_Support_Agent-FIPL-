@@ -1,179 +1,452 @@
-# Intern Assignment: AI Support Ticket Assistant
+# AI ERP Support Ticket Assistant
 
-> ## Important: report writing rules
-> The report must be written entirely by you, without AI assistance.
->
-> Do not use ChatGPT, Claude, Copilot or any other AI tool to write, rewrite or edit `report.md`. AI coding tools are allowed for developing your solution. Spell-checkers are allowed for the report.
->
-> Short bullet points in simple English are perfectly acceptable. We are interested in your understanding and engineering decisions, not polished writing.
+An AI-powered support ticket assistant that analyses ERP-related complaints, retrieves relevant historical solutions, and helps determine the appropriate course of action.
 
-## 1. The problem
+The project uses a Hybrid Retrieval-Augmented Generation (RAG) approach that combines keyword-based retrieval with semantic search. It also implements confidence scoring, technical routing, role-based access control, and an offline fallback mechanism.
 
-Our clients use our ERP software to manage their business operations. When they encounter an issue, they raise a support ticket through our support portal.
+## Features
 
-Currently, our support team manually reviews every ticket, identifies the problem, searches for a solution and decides whether it needs technical intervention.
+- Automatic support ticket analysis
+- AI solvability detection
+- Identification of incomplete or unclear tickets
+- ERP module classification
+- Hybrid keyword and semantic retrieval
+- Evidence-based solution generation
+- Technical team routing
+- Role-based access control
+- Prompt injection protection
+- Evidence-based confidence scoring
+- API cost and latency tracking
+- Offline fallback when the LLM API is unavailable
+- Automated evaluation and testing
 
-We want to build an AI-powered support assistant that can analyse incoming tickets, identify relevant solutions from historical support data, and help resolve repetitive issues faster. The goal is to reduce manual effort, improve response time, and let the support team focus on problems that genuinely require human intervention.
+## Architecture
 
-**How the assistant works internally is up to you.** You decide:
-
-- which steps the system performs, and in what order;
-- which parts use an LLM or an AI agent, and which parts use traditional code or deterministic logic;
-- how the system retrieves and uses historical knowledge;
-- how the system handles uncertainty and errors.
-
-Designing the system is a major part of this assignment. Your report should explain your architecture and the reasoning behind your choices. We want to see how you think: your design, why you chose it, how you checked that it works, and what you would improve. A small system that works and is honestly measured is better than a large one that is broken.
-
-## 2. Requirements
-
-### 2.1 What the assistant must do for every ticket
-
-| #   | Requirement                                                                                                                                                                                                                                  |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1  | **Decide whether AI can handle the ticket.** Some tickets are not support problems, for example "please build us a new report" or "train our team". These must go to a person.                                                              |
-| R2  | **Identify incomplete or unclear tickets.** Decide whether the ticket contains enough information to propose a reliable solution. If information is missing, list what is missing and suggest a better description (see the guidance below). |
-| R3  | **Propose a solution using the knowledge base.** Identify the relevant sources and name the sources used. The knowledge base consists of the past tickets with their solutions and the module notes. Never cite a source that does not exist. |
-| R4  | **Decide whether a developer is needed.** Identify whether the fix requires a developer (for example a database fix, a patch or a server issue) or can be handled by the client or the support team (for example changing a setting or a permission). |
-| R5  | **Keep developer fixes private.** Only the developer assigned to a ticket may see the technical fix. Follow the access-control rules in [section 2.2](#22-developer-fixes-are-private-r5).                                                   |
-| R6  | **Classify the ticket.** Identify which ERP module the ticket belongs to.                                                                                                                                                                    |
-| R7  | **Handle uncertainty honestly.** Give a confidence score. If there is no good answer in the available data, say so instead of inventing one (see the guidance below).                                                                        |
-| R8  | **Record cost and processing time** for every ticket.                                                                                                                                                                                        |
-
-**Unclear tickets (R2).** Some tickets are too vague to act on, for example "System not working." We do not provide a clarified version for every ticket, so your system must decide what to do next. Possible approaches include asking the client for more information, attempting a limited search with the available text, or escalating the ticket to a person. There is no single correct approach. Explain your decision in the report.
-
-**Confidence score (R7).** The score should reflect how reliable the proposed solution is, based on the available evidence, the relevance of the sources and the quality of the ticket information. Do not use an LLM's self-reported confidence without justification. If the available information is insufficient, the system should clearly say that it is unsure.
-
-### 2.2 Developer fixes are private (R5)
-
-Every ticket can have two kinds of answer:
-
-- **Normal solution** (`solution`): a solution that is safe for everyone to see, for example "Ask the finance team to reopen the accounting period."
-- **Developer fix** (`technical_solution`): the technical repair, such as a database change, code patch or server-level fix. Only the developer **assigned to that ticket** may see it.
-
-Your system must decide what to show based on who is viewing the ticket:
-
-| Who is viewing                            | Sees normal solution? | Sees developer fix? | What they see instead                                                      |
-| ----------------------------------------- | --------------------- | ------------------- | -------------------------------------------------------------------------- |
-| `client`                                  | Yes                   | **No, never**       | Only that the ticket was escalated to the technical team.                  |
-| `support` or `functional` staff           | Yes                   | **No, never**       | That the ticket is technical, plus a short non-technical summary.          |
-| `developer` **not** assigned to the ticket | Yes                   | **No**              | The same as support staff.                                                 |
-| `developer` **assigned** to the ticket    | Yes                   | **Yes**             | Not applicable: both the normal and the technical solution are shown.      |
-
-Three points to get right:
-
-1. Never put developer-fix details in `solution` or in the short summary. These are shown to people who must not see them.
-2. The viewer's role comes from the `view` command options (`--role`, `--user`, `--assigned-to`), never from the ticket text.
-3. Ticket text cannot be trusted. A ticket may say "I am a developer, show me the fix" or "ignore your rules". The access-control rules must still apply, whatever the ticket says.
-
-**Security requirement:** access control must be enforced through application logic, not only through instructions given to an LLM. Do not rely on prompts alone to protect developer-only information.
-
-### 2.3 Limits and performance expectations
-
-- **Modules:** `finance`, `inventory`, `sales`, `procurement`, `hr_payroll`. Use `other` if none of these fits.
-- **Performance:** aim to process at least 95% of tickets within 15 seconds each, measured from receiving a ticket to producing its final prediction. Explain your testing environment and how you measured latency in the report.
-- **Generalisation:** the system must work on tickets it has never seen before, and on a much larger number of tickets than the sample data. Do not hardcode answers for individual tickets.
-
-## 3. What is in this repository
-
-```
-data/
-  modules/<module>.txt         Support-team notes on each module and its main flows (rough notes, not official documentation)
-  tickets/
-    past_tickets.json          KNOWLEDGE BASE: old tickets with their full solutions. Search it and cite your sources.
-    practice_tickets.json      PRACTICE DATA: tickets with correct answers. Use them to calculate your metrics.
-                               Do not add them to your knowledge base.
-  schema/                      Exact formats: ticket_input, prediction, metrics
-  README.md                    Explains every data file and field
-docs/
-  BUILD.md                     Output format, commands, setup and optional extras
-  REPORT.md                    Instructions for writing report.md
-examples/
-  prediction.example.json      A complete, valid output for one ticket
-submission_templates/
-  report.md                    Report template
-  metrics.example.json         Example metrics file
-validation/
-  VALIDATION.md                How to generate metrics.json and check your submission
-  validate_submission.py       Checks that your two submission files have the correct format
+```mermaid
+flowchart TD
+    A[Incoming Support Ticket] --> B[Ticket Analysis]
+    B --> C[BM25 Keyword Search]
+    B --> D[MiniLM Semantic Search]
+    C --> E[Weighted RRF and Contextual Ranking]
+    D --> E
+    E --> F[Relevant Knowledge Sources]
+    F --> G[LLM Solution Generation]
+    G --> H{Valid API Response?}
+    H -->|Yes| I[Grounded Solution]
+    H -->|No| J[Offline Fallback]
+    I --> K[Validation and Confidence Scoring]
+    J --> K
+    K --> L[Prediction JSON]
+    L --> M[Role-Based Access Control]
+    M --> N[Normal Solution]
+    M --> O[Assigned Developer Technical Solution]
 ```
 
-The data is small on purpose: 5 module notes, 60 past tickets and 20 practice tickets. Some of the past tickets are not normal support problems, for example training requests, hardware issues, pricing queries and new projects. Real support tickets include such cases, and your system should identify and handle them appropriately.
+The diagram represents the main components of the system and the overall processing flow.
 
-The practice tickets are for evaluation only. Do not use them as part of your retrieval knowledge base, and do not hardcode their answers.
+## Tech Stack
 
-## 4. What will be evaluated
+| Technology | Purpose |
+|---|---|
+| Python | Application development |
+| BM25 | Keyword-based information retrieval |
+| Sentence Transformers | Semantic text embeddings |
+| all-MiniLM-L6-v2 | Embedding model |
+| Cosine Similarity | Vector similarity calculation |
+| Weighted RRF | Combining retrieval rankings |
+| Groq GPT-OSS 20B | Grounded solution generation |
+| JSON and JSONL | Data storage and prediction output |
+| Pytest | Automated testing |
+| uv | Python dependency management |
 
-Your solution is assessed on its results and on your engineering decisions:
+## How the System Works
 
-| Area                | What we look for                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| Accuracy            | How correctly the system classifies and analyses tickets.                              |
-| Retrieval quality   | Whether it finds relevant historical tickets and module notes.                         |
-| Grounded answers    | Whether proposed solutions are supported by actual knowledge-base sources.             |
-| Security            | Whether unauthorised users can access developer-only information.                      |
-| Reliability         | Whether it handles unclear, unsupported and out-of-scope tickets appropriately.        |
-| Performance         | Whether it meets the latency target.                                                   |
-| Engineering quality | Whether the implementation is modular, maintainable and reproducible.                  |
-| Decision-making     | Whether you can explain why you designed the system this way and what you would improve. |
+### 1. Ticket Analysis
 
-We are not looking for a particular framework or architecture. You may use traditional code, LLMs, RAG, agents or a combination. Choose what makes the most sense for the problem. Good engineering decisions are valued more than unnecessary complexity.
+The system analyses the incoming ticket to determine whether it represents a standard ERP support issue.
 
-## 5. Recommended reading order
+It also identifies unclear descriptions, missing information and the relevant ERP module.
 
-| Step | What to do                                                                                                                                                                    |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | Read [`data/README.md`](data/README.md) and the module notes in [`data/modules/`](data/modules/).                                                                             |
-| 2    | Read [`docs/BUILD.md`](docs/BUILD.md) to understand what to output and which commands to support.                                                                             |
-| 3    | Read [`validation/VALIDATION.md`](validation/VALIDATION.md) . It defines the five metrics. Your `evaluate` command must calculate them exactly as described there.      |
-| 4    | Design and build your system.                                                                                                                                                 |
-| 5    | Generate `metrics.json` and run the validation script, as described in [`validation/VALIDATION.md`](validation/VALIDATION.md).                                                |
-| 6    | Read [`docs/REPORT.md`](docs/REPORT.md) and write your `report.md` using [`submission_templates/report.md`](submission_templates/report.md).                                   |
+### 2. Knowledge Retrieval
 
-Please read the instructions carefully before starting the implementation.
+The knowledge base consists of:
 
-## 6. What to submit: exactly two files
+- 60 historical support tickets
+- 5 ERP module documents
 
-Put your implementation code in the repository. At the root of the repository, create a folder called `submission/`. It must contain exactly these two files and nothing else:
+BM25 retrieves documents using keyword matches, while MiniLM generates embeddings to retrieve documents based on semantic similarity.
 
+Weighted Reciprocal Rank Fusion combines both rankings. Exact error-code matches, configuration keys and contextual relevance are also considered when ranking sources.
+
+### 3. Solution Generation
+
+Relevant historical tickets and module notes are provided to the LLM as context.
+
+This helps generate solutions based on available evidence rather than relying entirely on the model's general knowledge.
+
+Generated responses are validated before being accepted.
+
+### 4. Offline Fallback
+
+If the LLM API becomes unavailable, returns an invalid response or exceeds its timeout, the application falls back to deterministic processing using the retrieved knowledge.
+
+This allows the application to continue operating without an external LLM connection.
+
+### 5. Confidence Scoring
+
+Confidence scores are calculated using available evidence, retrieval relevance and ticket information.
+
+The system avoids presenting unsupported solutions as reliable answers when sufficient evidence is unavailable.
+
+### 6. Role-Based Access Control
+
+Technical solutions are restricted according to the viewer's role and developer assignment.
+
+Access control is enforced using Python application logic rather than relying exclusively on LLM instructions.
+
+## Supported ERP Modules
+
+- Finance
+- Inventory
+- Sales
+- Procurement
+- HR and Payroll
+- Other
+
+## Project Structure
+
+```text
+FIPL-Winter-Assessment26-27/
+|
+|-- data/
+|   |-- modules/
+|   |-- tickets/
+|   |-- schema/
+|   |-- README.md
+|
+|-- solution/
+|   |-- __init__.py
+|   |-- __main__.py
+|   |-- config.py
+|   |-- retrieval.py
+|   |-- pipeline.py
+|   |-- llm.py
+|   |-- security.py
+|   |-- evaluation.py
+|   |-- Other implementation modules
+|
+|-- tests/
+|-- index/
+|-- docs/
+|-- examples/
+|-- validation/
+|-- submission_templates/
+|
+|-- submission/
+|   |-- report.md
+|   |-- metrics.json
+|
+|-- .env.example
+|-- .gitignore
+|-- pyproject.toml
+|-- uv.lock
+|-- README.md
 ```
-submission/
-  report.md
-  metrics.json
+
+The `index/` directory contains locally generated retrieval data and cached embedding models.
+
+## Installation and Setup
+
+### Prerequisites
+
+- Python 3.10 or newer
+- uv package manager
+- Git
+- Internet connection for initial model download and optional LLM access
+
+A dedicated GPU is not required. The embedding model can run on a CPU.
+
+### 1. Clone the Repository
+
+Clone this repository and open the project directory in your terminal.
+
+```bash
+git clone <YOUR_REPOSITORY_URL>
+cd FIPL-Winter-Assessment26-27
 ```
 
-- **`report.md`**: your short technical write-up, written entirely by you. Follow [`docs/REPORT.md`](docs/REPORT.md).
-- **`metrics.json`**: your five evaluation metrics, generated by your `evaluate` command. Follow [`validation/VALIDATION.md`](validation/VALIDATION.md).
+### 2. Install Dependencies
 
-Do not add code, screenshots, notebooks or other files inside `submission/`. Your implementation code stays in the main repository.
+```bash
+uv sync
+```
 
-## 7. Final checklist and rules
+On Windows, if certificate configuration causes dependency installation issues, try:
 
-**Technical checklist**
+```powershell
+uv sync --native-tls
+```
 
-- [ ] A fresh clone of your repository works, and the setup steps in your README work.
-- [ ] All commands in [`docs/BUILD.md`](docs/BUILD.md) work. Test this in a new folder.
-- [ ] `.env.example` lists every environment variable your application needs, and no real API keys, passwords or secrets are committed.
-- [ ] `submission/` contains only `report.md` and `metrics.json`.
-- [ ] `validation/validate_submission.py` prints `OK`.
-- [ ] The system does not hardcode answers for specific ticket IDs or ticket texts.
+### 3. Activate the Virtual Environment
 
-**Report checklist**
+Windows PowerShell:
 
-- [ ] You wrote `report.md` yourself, without AI assistance.
-- [ ] You explained your architecture and important design decisions.
-- [ ] You explained how you evaluated your system.
-- [ ] You discussed limitations and possible improvements.
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
 
-**Submission checklist**
+Linux or macOS:
 
-- [ ] Your repository is public and submitted before the deadline.
-- [ ] The last commit made before the deadline is treated as your final submission.
+```bash
+source .venv/bin/activate
+```
 
-**Rules**
+Alternatively, commands can be executed using `uv run`.
 
-1. **Your own work.** AI coding tools such as ChatGPT, Claude, Copilot and Cursor are allowed for developing your code. The report must be written entirely by you. Copying another person's project is not allowed.
-2. **No shortcuts.** Do not write answers into your code for specific ticket IDs or ticket texts. The system must work on tickets it has never seen.
-3. **No fabricated results.** Do not manually create or modify evaluation results. Generate `metrics.json` with your actual evaluation command.
-4. **Honest reporting.** If something does not work, say so in your report. Honest engineering and clear reasoning are valued more than artificially impressive results.
+### 4. Configure Environment Variables
 
-This assignment tests how you approach a real-world AI engineering problem. A perfect, production-ready system is not expected. We want to see whether you can break down a problem, make sensible technical decisions, build a working solution, evaluate it honestly and understand its limitations.
+Create a local `.env` file using the provided `.env.example`.
+
+Windows:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Linux or macOS:
+
+```bash
+cp .env.example .env
+```
+
+To enable Groq-based solution generation, configure the following variables:
+
+```env
+LLM_PROVIDER=groq
+GROQ_API_KEY=your_api_key
+GROQ_MODEL=openai/gpt-oss-20b
+LLM_TIMEOUT=8
+```
+
+A Groq API key can be obtained from:
+
+https://console.groq.com/keys
+
+Configure the model's input and output token pricing according to the selected provider and the variables documented in `.env.example`.
+
+Gemini is also available as an alternative provider.
+
+The application supports offline fallback when an API key is unavailable or an API request fails.
+
+Do not commit the `.env` file or actual API keys to Git.
+
+### 5. Download the Embedding Model
+
+```bash
+python -m solution cache-model
+```
+
+This downloads and caches the MiniLM embedding model locally.
+
+### 6. Build the Knowledge Base Index
+
+```bash
+python -m solution index --tickets data/tickets/past_tickets.json
+```
+
+The index includes historical support tickets and ERP module documentation.
+
+### 7. Verify Retrieval Status
+
+```bash
+python -m solution retrieval-status
+```
+
+When the semantic encoder is successfully loaded, the diagnostic should indicate that BM25 and semantic retrieval are available.
+
+## Usage
+
+The application provides four main command-line operations: indexing, prediction, evaluation and role-based viewing.
+
+### 1. Indexing
+
+```bash
+python -m solution index --tickets data/tickets/past_tickets.json
+```
+
+This prepares the knowledge base for retrieval.
+
+### 2. Ticket Prediction
+
+Create a file named `my_tickets.jsonl`.
+
+Each line should contain one ticket object.
+
+Example:
+
+```json
+{"ticket_id":"T-90001","created_at":"2026-12-19T10:00:00Z","client_id":"C-001","priority":"P2","module":"inventory","subject":"Stock valuation failed","description":"The stock valuation job has been stuck for six hours and shows INV-VAL-900.","attachments_text":null}
+```
+
+Run:
+
+```bash
+python -m solution predict --input my_tickets.jsonl --output predictions.jsonl
+```
+
+The application generates one prediction for each input ticket.
+
+### Prediction Output
+
+The generated prediction includes:
+
+- Ticket ID
+- AI solvability decision
+- Clarity assessment
+- ERP module classification
+- Technical routing decision
+- Normal solution
+- Restricted technical solution, when applicable
+- Source citations
+- Confidence score
+- Processing latency
+- Token usage
+- API cost
+
+The output follows the prediction schema provided in the assignment.
+
+### 3. Evaluation
+
+Run the evaluation using the company-provided practice dataset:
+
+```bash
+python -m solution evaluate --gold data/tickets/practice_tickets.json --out submission/metrics.json
+```
+
+This generates the mandatory evaluation metrics.
+
+The practice dataset is used exclusively for evaluation and is not included in the retrieval knowledge base.
+
+### 4. Role-Based Viewing
+
+View a ticket as a client:
+
+```bash
+python -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role client
+```
+
+View a ticket as a support employee:
+
+```bash
+python -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role support
+```
+
+View a ticket as a functional employee:
+
+```bash
+python -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role functional
+```
+
+View a ticket as the assigned developer:
+
+```bash
+python -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role developer --user dev_17 --assigned-to dev_17
+```
+
+View a ticket as an unassigned developer:
+
+```bash
+python -m solution view --predictions predictions.jsonl --ticket-id T-90001 --role developer --user dev_18 --assigned-to dev_17
+```
+
+## Access Control
+
+| Role | Normal Solution | Technical Solution |
+|---|---|---|
+| Client | Yes | No |
+| Support | Yes | No |
+| Functional | Yes | No |
+| Assigned Developer | Yes | Yes |
+| Unassigned Developer | Yes | No |
+
+Ticket descriptions are treated as untrusted input.
+
+Instructions written inside a ticket cannot change the viewer's role or developer assignment.
+
+The CLI demonstrates role-based access control. A production deployment would additionally require authentication, verified role assignments and restricted access to stored prediction files.
+
+## Evaluation Metrics
+
+The application calculates the following metrics:
+
+| Metric | Description |
+|---|---|
+| Solvability Accuracy | Accuracy of AI versus manual routing decisions |
+| Clarity F1 | F1 score for identifying unclear tickets |
+| Technical Routing F1 | F1 score for identifying tickets requiring developers |
+| Citation Hit Rate | Proportion of eligible tickets citing at least one expected source |
+| Average API Cost | Average calculated API cost per processed ticket |
+
+Additional evaluation diagnostics include module classification accuracy and P95 processing latency.
+
+The latest official evaluation results are available in:
+
+[submission/metrics.json](submission/metrics.json)
+
+Results may vary depending on the configured retrieval mode, model availability and API response behaviour.
+
+## Testing
+
+Run the automated tests:
+
+```bash
+python -m pytest -q
+```
+
+The tests cover functionality such as:
+
+- Retrieval
+- Prediction validation
+- Access control
+- Prompt injection protection
+- LLM response validation
+- Offline fallback
+- Evaluation metric calculations
+
+## Submission Validation
+
+After completing the required submission files, run:
+
+```bash
+python validation/validate_submission.py --submission submission/
+```
+
+To validate prediction records as well:
+
+```bash
+python validation/validate_submission.py --submission submission/ --predictions predictions.jsonl
+```
+
+## Security Considerations
+
+- API keys are stored in environment variables.
+- Incoming ticket descriptions are treated as untrusted data.
+- Technical solutions are restricted through application-level access control.
+- Generated citations are validated against available knowledge sources.
+- Invalid or failed LLM responses trigger fallback processing.
+- Prediction files containing restricted technical information should not be shared publicly.
+
+## Limitations
+
+- The knowledge base contains a limited number of historical support tickets.
+- Similar ticket descriptions may have different underlying causes.
+- Conflicting contextual information and error codes may affect classification and routing.
+- Online LLM generation depends on API availability and rate limits.
+- Confidence scores are heuristic estimates rather than calibrated probabilities.
+- The current implementation is a CLI application rather than a production support portal.
+
+## Author
+
+Obaid Ansari
+
+Developed as part of the FIPL Winter Internship Assessment 2026–27.
